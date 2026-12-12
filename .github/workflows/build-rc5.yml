@@ -1,0 +1,90 @@
+name: build-dsh-rc5
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: '要编译的 commit / tag'
+        default: 'a3d319bdac5b'
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      DSH_TELEMETRY_DISABLED: '1'
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 1
+          show-progress: false
+
+      - name: Versions
+        run: |
+          node -e "const p=require('./package.json');console.log('dsh',p.version,'pm',p.packageManager)"
+
+      - name: Setup pnpm (read version from package.json)
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Locate CLI package
+        id: cli
+        run: |
+          node -e '
+            const fs=require("fs"),path=require("path");
+            const roots=["packages","apps"];
+            const hits=[];
+            const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);
+              if(!e.isDirectory())continue;
+              const pj=path.join(p,"package.json");
+              if(fs.existsSync(pj)){try{const j=JSON.parse(fs.readFileSync(pj,"utf8"));
+                if(j.name==="@deepseek-ai/dsh"&&j.bin&&j.bin.dsh)hits.push(p);}catch{}}
+              if(!/node_modules|dist|\.git/.test(p))walk(p);}};
+            roots.forEach(walk);
+            console.log("dir="+(hits[0]||""));
+          ' | tee /tmp/cli.txt
+          echo "dir=$(sed -n 's/^dir=//p' /tmp/cli.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Pack CLI
+        if: steps.cli.outputs.dir != ''
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          pnpm --filter @deepseek-ai/dsh pack --pack-destination "$RUNNER_TEMP/out" || \
+          (cd "${{ steps.cli.outputs.dir }}" && pnpm pack --pack-destination "$RUNNER_TEMP/out")
+          ls -lh "$RUNNER_TEMP/out"
+
+      - name: Collect build output
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          tar -czf "$RUNNER_TEMP/out/build-output.tgz" \
+            --exclude='node_modules' \
+            $(for d in apps/*/dist packages/*/dist; do [ -d "$d" ] && echo "$d"; done) \
+            2>/dev/null || true
+          ls -lh "$RUNNER_TEMP/out" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-rc5-${{ github.run_id }}
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: warn
+          retention-days: 7
