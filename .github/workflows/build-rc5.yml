@@ -4,7 +4,7 @@ on:
     inputs:
       ref:
         description: '要编译的 commit / tag'
-        default: 'a3d319bdac5b'
+        default: 'a3d319bdac5b60bcea943b542f4b6bcbeb755a40'
         required: true
 permissions:
   contents: read
