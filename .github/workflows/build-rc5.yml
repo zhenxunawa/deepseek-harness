@@ -19,9 +19,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
           fetch-depth: 1
-          show-progress: false
+          persist-credentials: true
+
+      - name: Checkout target commit
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ inputs.ref }}"
+          git checkout --force FETCH_HEAD
+          git log -1 --format='%H %s'
 
       - name: Versions
         run: |
